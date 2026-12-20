@@ -71,6 +71,10 @@ th { color: var(--muted); font-weight: 600; }
 tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
 #status { color: #f85149; font-size: 12px; margin: 0 0 10px; min-height: 16px; }
 .empty { color: var(--muted); text-align: center; padding: 40px 0; }
+#live-chart-labels span {
+  position: absolute; top: 3px; transform: translateX(-50%);
+  font-size: 9px; line-height: 1; color: #f0883e; white-space: nowrap;
+}
 </style>
 </head>
 <body>
@@ -104,8 +108,30 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       <div class="card"><div class="label">KV cache 사용률</div><div class="value" id="live-kvcache">-</div></div>
       <div class="card"><div class="label">vLLM 실행 / 대기</div><div class="value small" id="live-running">-</div></div>
       <div class="card"><div class="label">MTP 적중률</div><div class="value" id="live-mtp">-</div></div>
+      <div class="card"><div class="label">cache hit</div><div class="value small" id="live-cachehit">-</div></div>
       <div class="card"><div class="label">디코드 속도</div><div class="value small" id="live-decode">-</div></div>
       <div class="card"><div class="label">프리필 속도</div><div class="value small" id="live-prefill">-</div></div>
+    </div>
+    <div style="display:flex;gap:16px;margin:0 0 14px;align-items:stretch">
+      <div style="flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:center">
+        <svg id="live-gauge-svg" style="display:block;width:100%;max-width:300px;height:150px" viewBox="0 0 260 150">
+          <circle cx="130" cy="75" r="58" fill="none" stroke="#30363d" stroke-width="10"/>
+          <circle id="live-gauge-arc" cx="130" cy="75" r="58" fill="none" stroke="#e5c07b" stroke-width="10"
+                  pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 130 75)"/>
+          <text x="130" y="68" text-anchor="middle" fill="#8b949e" font-size="14">KV</text>
+          <text id="live-gauge-pct" x="130" y="94" text-anchor="middle" fill="#e6edf3" font-size="24" font-weight="600">—</text>
+        </svg>
+      </div>
+      <div style="flex:1 1 0;min-width:0">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11px;color:var(--muted);margin-bottom:2px">
+          <span id="live-chart-now"></span><span>100 t/s · 주황 = 프리필</span>
+        </div>
+        <div style="position:relative">
+          <svg id="live-chart-svg" style="display:block;width:100%;height:130px" viewBox="0 0 1000 130" preserveAspectRatio="none"></svg>
+          <div id="live-chart-labels" style="position:absolute;inset:0;pointer-events:none"></div>
+          <div id="live-chart-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px">총 토큰 속도 차트 수집 중 (최대 60초)…</div>
+        </div>
+      </div>
     </div>
     <div id="live-status" style="color:var(--muted);font-size:12px;margin:0 0 10px"></div>
     <table>
@@ -167,12 +193,22 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     liveKvcache: document.getElementById("live-kvcache"),
     liveRunning: document.getElementById("live-running"),
     liveMtp: document.getElementById("live-mtp"),
+    liveCacheHit: document.getElementById("live-cachehit"),
     liveDecode: document.getElementById("live-decode"),
     livePrefill: document.getElementById("live-prefill"),
     liveStatus: document.getElementById("live-status"),
     livetbody: document.getElementById("livetbody"),
-    liveEmpty: document.getElementById("liveempty")
+    liveEmpty: document.getElementById("liveempty"),
+    liveChartSvg: document.getElementById("live-chart-svg"),
+    liveChartNow: document.getElementById("live-chart-now"),
+    liveChartLabels: document.getElementById("live-chart-labels"),
+    liveChartEmpty: document.getElementById("live-chart-empty"),
+    liveGaugeArc: document.getElementById("live-gauge-arc"),
+    liveGaugePct: document.getElementById("live-gauge-pct")
   };
+
+  var HIST_MAX = 60;   // 롤링 윈도우 (1초 x 60)
+  var liveHist = [];   // {tok: 총 t/s, kv: 0..100|null, prefill: t/s|null} — 클라이언트 사이드 롤링
 
   function fmtInt(n) { return Math.round(n).toLocaleString("ko-KR"); }
   function pad2(n) { return String(n).padStart(2, "0"); }
@@ -407,6 +443,94 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
   window.setInterval(refresh, 30000);
   refresh();
 
+  // 총 토큰 속도(t/s) 영역 + KV 사용률(%) 라인 — 고정 스케일, 60초 롤링
+  function renderLiveChart() {
+    var n = liveHist.length;
+    el.liveChartEmpty.style.display = n > 0 ? "none" : "flex";
+    var last = n > 0 ? liveHist[n - 1] : null;
+    if (!last) {
+      el.liveChartNow.innerHTML = "";
+    } else {
+      el.liveChartNow.innerHTML = '<span style="color:var(--accent)">' +
+        (last.tok || 0).toFixed(1) + " t/s</span>";
+    }
+    // KV 원형 게이지 (좌측) — 현재값, 아크는 12시 방향부터
+    var kvNow = (last && last.kv != null) ? last.kv : null;
+    if (kvNow == null) {
+      el.liveGaugeArc.setAttribute("stroke-dasharray", "0 100");
+      el.liveGaugePct.textContent = "—";
+    } else {
+      var gf = Math.max(0, Math.min(kvNow, 100));
+      el.liveGaugeArc.setAttribute("stroke-dasharray", gf.toFixed(1) + " 100");
+      el.liveGaugePct.textContent = gf.toFixed(0) + "%";
+    }
+    if (n === 0) {
+      el.liveChartSvg.innerHTML = "";
+      return;
+    }
+    var top = 2, bottom = 126, plotH = 118;
+    var vmax = 100, span = HIST_MAX - 1;
+    var s = '<rect x="1" y="' + top + '" width="998" height="' + (bottom - top) + '"' +
+            ' fill="none" stroke="#30363d" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+    // 프리필 밴드 (주황) — prefill != null 인 1초 샘플을 연속 구간(run)으로 병합
+    var slotW = 1000 / span;
+    var pruns = [];
+    for (var pi = 0; pi < n; pi++) {
+      var pf = liveHist[pi].prefill;
+      if (pf == null) continue;
+      if (pruns.length && pruns[pruns.length - 1].end === pi - 1) {
+        pruns[pruns.length - 1].end = pi;
+        if (pf > pruns[pruns.length - 1].peak) pruns[pruns.length - 1].peak = pf;
+      } else {
+        pruns.push({ start: pi, end: pi, peak: pf });
+      }
+    }
+    for (var pr = 0; pr < pruns.length; pr++) {
+      var run = pruns[pr];
+      var bx0 = ((HIST_MAX - n + run.start) / span) * 1000 - slotW / 2;
+      var bx1 = ((HIST_MAX - n + run.end) / span) * 1000 + slotW / 2;
+      s += '<rect x="' + bx0.toFixed(1) + '" y="' + top + '" width="' + Math.max(bx1 - bx0, 2).toFixed(1) +
+           '" height="' + (bottom - top) + '" fill="rgba(240,136,62,0.16)"/>';
+    }
+    // 프리필 속도 레이블 — HTML 오버레이 (SVG preserveAspectRatio="none" 왜곡 방지), 값은 구간 피크
+    var labels = el.liveChartLabels;
+    labels.innerHTML = "";
+    for (var pr2 = 0; pr2 < pruns.length; pr2++) {
+      var run2 = pruns[pr2];
+      var mid = (HIST_MAX - n + (run2.start + run2.end) / 2) / span * 100;
+      var sp = document.createElement("span");
+      sp.style.left = Math.min(97, Math.max(2, mid)) + "%";
+      sp.textContent = run2.peak >= 1000 ? (run2.peak / 1000).toFixed(1) + "k" : String(Math.round(run2.peak));
+      labels.appendChild(sp);
+    }
+    var pts = [], ksegs = [], kcur = [];
+    for (var i = 0; i < n; i++) {
+      var p = liveHist[i];
+      var x = ((HIST_MAX - n + i) / span) * 1000;
+      var tv = Math.max(0, Math.min(p.tok || 0, vmax));
+      pts.push(x.toFixed(1) + "," + (bottom - 2 - (tv / vmax) * plotH).toFixed(1));
+      if (p.kv == null) {
+        if (kcur.length) { ksegs.push(kcur); kcur = []; }
+      } else {
+        var kvv = Math.max(0, Math.min(p.kv, 100));
+        kcur.push([x.toFixed(1), (bottom - 2 - (kvv / 100) * plotH).toFixed(1)]);
+      }
+    }
+    if (kcur.length) ksegs.push(kcur);
+    s += '<polygon points="0,' + (bottom - 1) + " " + pts.join(" ") + " 1000," + (bottom - 1) + '" fill="rgba(88,166,255,0.30)"/>';
+    s += '<polyline points="' + pts.join(" ") + '" fill="none" stroke="#58a6ff" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+    for (var k = 0; k < ksegs.length; k++) {
+      var seg = ksegs[k];
+      if (seg.length > 1) {
+        s += '<polyline points="' + seg.map(function (c) { return c[0] + "," + c[1]; }).join(" ") +
+             '" fill="none" stroke="#e5c07b" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+      } else {
+        s += '<circle cx="' + seg[0][0] + '" cy="' + seg[0][1] + '" r="3" fill="#e5c07b"/>';
+      }
+    }
+    el.liveChartSvg.innerHTML = s;
+  }
+
   async function refreshLive() {
     try {
       var res = await fetch("/api/live", { cache: "no-store" });
@@ -421,11 +545,22 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
         ? (up.requests_running != null ? up.requests_running : 0) + " / " + (up.requests_waiting != null ? up.requests_waiting : 0)
         : "-";
       el.liveMtp.textContent = rt.mtp_hit_rate != null ? (rt.mtp_hit_rate * 100).toFixed(1) + "%" : "-";
+      el.liveCacheHit.textContent = rt.cache_hit_rate != null ? (rt.cache_hit_rate * 100).toFixed(1) + "%" : "-";
       el.liveDecode.textContent = rt.decode_tokens_per_s != null ? rt.decode_tokens_per_s.toFixed(1) + " tok/s" : "-";
       el.livePrefill.textContent = rt.prefill_tokens_per_s != null ? rt.prefill_tokens_per_s.toFixed(1) + " tok/s" : "-";
       el.liveStatus.textContent = up.ok
-        ? "vLLM 연결됨" + (rt.window_s != null ? " · 속도 윈도우 " + rt.window_s + "s" : " · 속도 윈도우 축적 중 (약 5초)")
+        ? "vLLM 연결됨" + (rt.window_s != null ? " · 속도 윈도우 " + rt.window_s + "s" : " · 속도 윈도우 축적 중 (약 2초)")
         : "vLLM 미연결";
+      var tokVal = (up.ok && rt.decode_tokens_per_s != null)
+        ? (up.requests_running || 0) * rt.decode_tokens_per_s
+        : 0;
+      liveHist.push({
+        tok: up.ok ? tokVal : 0,
+        kv: (up.ok && up.kv_cache_usage != null) ? up.kv_cache_usage * 100 : null,
+        prefill: (up.ok && rt.prefill_tokens_per_s != null) ? rt.prefill_tokens_per_s : null
+      });
+      if (liveHist.length > HIST_MAX) liveHist.shift();
+      renderLiveChart();
       el.livetbody.innerHTML = "";
       el.liveEmpty.style.display = inflight.length > 0 ? "none" : "block";
       inflight.forEach(function (r) {
