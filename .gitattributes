@@ -1,0 +1,3 @@
+# Line endings — keep LF in the repository (avoids whole-file CRLF diff noise
+# when working from Windows checkouts).
+* text=auto eol=lf
