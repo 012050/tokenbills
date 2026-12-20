@@ -53,7 +53,7 @@ RESPONSE_DROP = HOP_BY_HOP | {"content-length", "content-encoding"}
 
 # --------------------------------------------------------------- 실시간 모니터링
 LIVE_METRICS_TTL = 1.0    # 초 — /api/live 의 upstream /metrics 스냅샷 캐시 주기
-RATE_WINDOW = 5.0         # 초 — 속도/적중률 슬라이딩 윈도우 (최근 5초 누적 카운터 Δ)
+RATE_WINDOW = 2.0         # 초 — 속도/적중률 슬라이딩 윈도우 (최근 2초 누적 카운터 Δ)
 
 INFLIGHT: dict[str, dict] = {}           # 처리 중 프록시 요청: rid -> 정보
 _live_metrics: dict = {"text": None, "at": 0.0}
@@ -71,6 +71,8 @@ _LIVE_METRICS = {
     "vllm:prompt_tokens_total",
     "vllm:inter_token_latency_seconds_sum",
     "vllm:time_to_first_token_seconds_sum",
+    "vllm:prefix_cache_queries_total",
+    "vllm:prefix_cache_hits_total",
 }
 
 log = logging.getLogger("tokenbills")
@@ -440,11 +442,12 @@ def _live_rates() -> dict:
         "mtp_drafted_delta": None,
         "decode_tokens_per_s": None,
         "prefill_tokens_per_s": None,
+        "cache_hit_rate": None,
     }
     if len(_rate_history) < 2:
         return rates
     top_ts, top = _rate_history[-1]
-    # 5초 이상 지난 스냅샷 중 가장 새로운 것을 기준점 → 윈도우 ≈ RATE_WINDOW
+    # RATE_WINDOW 이상 지난 스냅샷 중 가장 새로운 것을 기준점 → 윈도우 ≈ RATE_WINDOW
     base_ts: float | None = None
     base: dict | None = None
     for ts, snap in _rate_history:
@@ -467,6 +470,12 @@ def _live_rates() -> dict:
     ttft_time = _window_delta("vllm:time_to_first_token_seconds_sum", base, top)
     if prompt_tokens is not None and ttft_time is not None and ttft_time > 0:
         rates["prefill_tokens_per_s"] = prompt_tokens / ttft_time
+    # Prefix cache hit rate — 누적 비율 (엔진 시작 이후), vLLM 자체 로그와 동일 수치.
+    # 윈도우 무관: 현재 카운터 값 사용.
+    q = top.get("vllm:prefix_cache_queries_total")
+    h = top.get("vllm:prefix_cache_hits_total")
+    if q is not None and h is not None and q > 0:
+        rates["cache_hit_rate"] = min(h / q, 1.0)
     return rates
 
 
