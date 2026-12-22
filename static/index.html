@@ -208,7 +208,8 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
   };
 
   var HIST_MAX = 60;   // 롤링 윈도우 (1초 x 60)
-  var liveHist = [];   // {tok: 총 t/s, kv: 0..100|null, prefill: t/s|null} — 클라이언트 사이드 롤링
+  var liveHist = [];   // {tok: 총 t/s, kv: 0..100|null, prefill: t/s|null, ts: 서버 epoch} — 클라이언트 사이드 롤링
+  var liveInflight = [];   // /api/live 의 in_flight 최신 스냅샷 (진행 중 밴드용)
 
   function fmtInt(n) { return Math.round(n).toLocaleString("ko-KR"); }
   function pad2(n) { return String(n).padStart(2, "0"); }
@@ -474,6 +475,27 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
             ' fill="none" stroke="#30363d" stroke-width="1" vector-effect="non-scaling-stroke"/>';
     // 프리필 밴드 (주황) — prefill != null 인 1초 샘플을 연속 구간(run)으로 병합
     var slotW = 1000 / span;
+    // 프리필 진행 중 밴드 (연한) — vLLM prompt 카운터는 프리필 중 Δ=0 (TTFT 시점에만 점프)
+    // → 진행 신호는 프록시 in_flight POST completions 계열의 started 시점 기준.
+    // 구간: started → 현재 (완료되면 주황 밴드가 이어받음, ±1~2초 오차).
+    var nowTs = (n > 0 && typeof liveHist[n - 1].ts === "number") ? liveHist[n - 1].ts : null;
+    if (nowTs != null) {
+      var PFL_PATH = { "chat/completions": 1, "completions": 1, "responses": 1, "embeddings": 1 };
+      var minX = null;
+      for (var fpi = 0; fpi < liveInflight.length; fpi++) {
+        var f = liveInflight[fpi];
+        if (f.method !== "POST" || !PFL_PATH[f.path] || typeof f.started !== "number") continue;
+        var dt = nowTs - f.started;
+        if (dt <= 0) continue;
+        var x0 = 1000 - Math.min(dt, span) * slotW;
+        if (minX === null || x0 < minX) minX = x0;
+      }
+      if (minX != null) {
+        var bxL = Math.max(0, minX);
+        s += '<rect x="' + bxL.toFixed(1) + '" y="' + top + '" width="' + Math.max(1000 - bxL, 2).toFixed(1) +
+             '" height="' + (bottom - top) + '" fill="rgba(240,136,62,0.07)"/>';
+      }
+    }
     var pruns = [];
     for (var pi = 0; pi < n; pi++) {
       var pf = liveHist[pi].prefill;
@@ -554,10 +576,12 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       var tokVal = (up.ok && rt.decode_tokens_per_s != null)
         ? (up.requests_running || 0) * rt.decode_tokens_per_s
         : 0;
+      liveInflight = inflight;
       liveHist.push({
         tok: up.ok ? tokVal : 0,
         kv: (up.ok && up.kv_cache_usage != null) ? up.kv_cache_usage * 100 : null,
-        prefill: (up.ok && rt.prefill_tokens_per_s != null) ? rt.prefill_tokens_per_s : null
+        prefill: (up.ok && rt.prefill_tokens_per_s != null) ? rt.prefill_tokens_per_s : null,
+        ts: d.ts
       });
       if (liveHist.length > HIST_MAX) liveHist.shift();
       renderLiveChart();

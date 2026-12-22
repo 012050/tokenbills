@@ -497,6 +497,7 @@ async def api_live(request: Request) -> dict:
             "method": info["method"],
             "path": info["path"],
             "model": info["model"],
+            "started": info["started"],
             "elapsed_s": round(now - info["started"], 1),
         }
         for info in INFLIGHT.values()
