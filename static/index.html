@@ -124,13 +124,14 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       </div>
       <div style="flex:1 1 0;min-width:0">
         <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11px;color:var(--muted);margin-bottom:2px">
-          <span id="live-chart-now"></span><span>100 t/s · 주황 = 프리필</span>
+          <span id="live-chart-now"></span><span>100 t/s · 주황 = 프리필 완료(첫 토큰)</span>
         </div>
         <div style="position:relative">
           <svg id="live-chart-svg" style="display:block;width:100%;height:130px" viewBox="0 0 1000 130" preserveAspectRatio="none"></svg>
           <div id="live-chart-labels" style="position:absolute;inset:0;pointer-events:none"></div>
           <div id="live-chart-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px">총 토큰 속도 차트 수집 중 (최대 60초)…</div>
         </div>
+        <div id="live-pfl-status" style="display:none;font-size:11px;color:#f0883e;margin-top:3px">프리필 진행 중</div>
       </div>
     </div>
     <div id="live-status" style="color:var(--muted);font-size:12px;margin:0 0 10px"></div>
@@ -203,6 +204,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     liveChartNow: document.getElementById("live-chart-now"),
     liveChartLabels: document.getElementById("live-chart-labels"),
     liveChartEmpty: document.getElementById("live-chart-empty"),
+    livePflStatus: document.getElementById("live-pfl-status"),
     liveGaugeArc: document.getElementById("live-gauge-arc"),
     liveGaugePct: document.getElementById("live-gauge-pct")
   };
@@ -477,25 +479,35 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     var slotW = 1000 / span;
     // 프리필 진행 중 밴드 (연한) — vLLM prompt 카운터는 프리필 중 Δ=0 (TTFT 시점에만 점프)
     // → 진행 신호는 프록시 in_flight POST completions 계열의 started 시점 기준.
-    // 구간: started → 현재 (완료되면 주황 밴드가 이어받음, ±1~2초 오차).
+    // 구간: started → 그 요청 이후 첫 TTFT 스파이크(liveHist.prefill). 아직 스파이크 없으면 우측 끝까지 (= 진행 중).
+    var pflActive = false;
     var nowTs = (n > 0 && typeof liveHist[n - 1].ts === "number") ? liveHist[n - 1].ts : null;
     if (nowTs != null) {
       var PFL_PATH = { "chat/completions": 1, "completions": 1, "responses": 1, "embeddings": 1 };
-      var minX = null;
       for (var fpi = 0; fpi < liveInflight.length; fpi++) {
         var f = liveInflight[fpi];
         if (f.method !== "POST" || !PFL_PATH[f.path] || typeof f.started !== "number") continue;
         var dt = nowTs - f.started;
         if (dt <= 0) continue;
-        var x0 = 1000 - Math.min(dt, span) * slotW;
-        if (minX === null || x0 < minX) minX = x0;
-      }
-      if (minX != null) {
-        var bxL = Math.max(0, minX);
-        s += '<rect x="' + bxL.toFixed(1) + '" y="' + top + '" width="' + Math.max(1000 - bxL, 2).toFixed(1) +
-             '" height="' + (bottom - top) + '" fill="rgba(240,136,62,0.07)"/>';
+        var x0 = Math.max(0, 1000 - Math.min(dt, span) * slotW);
+        // TTFT 스파이크 = 이 요청 시작 이후 관측된 첫 prefill != null 샘플 (스파이크 ts ≥ 점프 시각)
+        var ttftX = null;
+        for (var hi = 0; hi < n; hi++) {
+          var hs = liveHist[hi];
+          if (hs.prefill != null && typeof hs.ts === "number" && hs.ts >= f.started) {
+            ttftX = Math.min(1000, 1000 - (nowTs - hs.ts) * slotW);
+            break;
+          }
+        }
+        var endX = (ttftX != null) ? ttftX : 1000;
+        if (endX - x0 > 0.5) {
+          s += '<rect x="' + x0.toFixed(1) + '" y="' + top + '" width="' + (endX - x0).toFixed(1) +
+               '" height="' + (bottom - top) + '" fill="rgba(240,136,62,0.07)"/>';
+          if (ttftX == null) pflActive = true;
+        }
       }
     }
+    el.livePflStatus.style.display = pflActive ? "block" : "none";
     var pruns = [];
     for (var pi = 0; pi < n; pi++) {
       var pf = liveHist[pi].prefill;
