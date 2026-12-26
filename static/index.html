@@ -130,6 +130,8 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
           <svg id="live-chart-svg" style="display:block;width:100%;height:130px" viewBox="0 0 1000 130" preserveAspectRatio="none"></svg>
           <div id="live-chart-labels" style="position:absolute;inset:0;pointer-events:none"></div>
           <div id="live-chart-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px">총 토큰 속도 차트 수집 중 (최대 60초)…</div>
+          <div id="live-chart-cross" style="position:absolute;top:0;bottom:0;width:1px;background:rgba(240,136,62,0.55);display:none;pointer-events:none"></div>
+          <div id="live-chart-tip" style="position:absolute;top:2px;display:none;pointer-events:none;background:rgba(13,17,23,0.92);border:1px solid #30363d;border-radius:4px;padding:3px 7px;font-size:10px;line-height:1.5;color:#e6edf3;white-space:pre-line;z-index:2"></div>
         </div>
         <div id="live-pfl-status" style="display:none;font-size:11px;color:#f0883e;margin-top:3px">프리필 진행 중</div>
       </div>
@@ -205,6 +207,8 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     liveChartLabels: document.getElementById("live-chart-labels"),
     liveChartEmpty: document.getElementById("live-chart-empty"),
     livePflStatus: document.getElementById("live-pfl-status"),
+    liveChartCross: document.getElementById("live-chart-cross"),
+    liveChartTip: document.getElementById("live-chart-tip"),
     liveGaugeArc: document.getElementById("live-gauge-arc"),
     liveGaugePct: document.getElementById("live-gauge-pct")
   };
@@ -564,6 +568,34 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     }
     el.liveChartSvg.innerHTML = s;
   }
+
+  // 호버 크로스헤어 — 마우스 x 위치 샘플의 토큰 속도/KV 표시
+  // 좌표 역산: 샘플 i → x = ((HIST_MAX - n + i)/span)*1000  ↔  i = fx/span + n - HIST_MAX
+  function chartHover(e) {
+    var n = liveHist.length;
+    if (n === 0) return;
+    var rect = el.liveChartSvg.getBoundingClientRect();
+    if (rect.width < 1) return;
+    var fx = (e.clientX - rect.left) / rect.width * 1000;
+    var i = Math.round(fx / 1000 * (HIST_MAX - 1) + n - HIST_MAX);
+    i = Math.max(0, Math.min(n - 1, i));
+    var p = liveHist[i];
+    var xPct = ((HIST_MAX - n + i) / (HIST_MAX - 1)) * 100;
+    el.liveChartCross.style.display = "block";
+    el.liveChartCross.style.left = xPct.toFixed(2) + "%";
+    el.liveChartTip.textContent =
+      new Date(p.ts * 1000).toLocaleTimeString("ko-KR", { hour12: false }) + "\n" +
+      "토큰 " + (p.tok || 0).toFixed(1) + " t/s\n" +
+      "KV " + (p.kv != null ? p.kv.toFixed(1) + "%" : "-");
+    el.liveChartTip.style.display = "block";
+    el.liveChartTip.style.left = xPct + "%";
+    el.liveChartTip.style.transform = xPct > 72 ? "translateX(calc(-100% - 10px))" : "translateX(10px)";
+  }
+  el.liveChartSvg.addEventListener("mousemove", chartHover);
+  el.liveChartSvg.addEventListener("mouseleave", function () {
+    el.liveChartCross.style.display = "none";
+    el.liveChartTip.style.display = "none";
+  });
 
   async function refreshLive() {
     try {
