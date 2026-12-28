@@ -131,7 +131,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
           <div id="live-chart-labels" style="position:absolute;inset:0;pointer-events:none"></div>
           <div id="live-chart-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px">총 토큰 속도 차트 수집 중 (최대 60초)…</div>
           <div id="live-chart-cross" style="position:absolute;top:0;bottom:0;width:1px;background:rgba(240,136,62,0.55);display:none;pointer-events:none"></div>
-          <div id="live-chart-tip" style="position:absolute;top:2px;display:none;pointer-events:none;background:rgba(13,17,23,0.92);border:1px solid #30363d;border-radius:4px;padding:3px 7px;font-size:10px;line-height:1.5;color:#e6edf3;white-space:pre-line;z-index:2"></div>
+          <div id="live-chart-tip" style="position:absolute;top:2px;display:none;pointer-events:none;background:rgba(13,17,23,0.92);border:1px solid #30363d;border-radius:4px;padding:3px 7px;font-size:10px;line-height:1.5;color:#e6edf3;white-space:nowrap;width:128px;box-sizing:border-box;z-index:2"></div>
         </div>
         <div id="live-pfl-status" style="display:none;font-size:11px;color:#f0883e;margin-top:3px">프리필 진행 중</div>
       </div>
@@ -599,7 +599,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     if (p.prefill != null) {
       lines.push("프리필 " + (p.prefill >= 1000 ? (p.prefill / 1000).toFixed(1) + "k" : String(Math.round(p.prefill))) + " t/s");
     }
-    el.liveChartTip.textContent = lines.join("\n");
+    el.liveChartTip.innerHTML = lines.join("<br>");
     // left% 배치 시 shrink-to-fit 제약으로 우측(가용 폭 작음)에서 박스 가늘어지며 줄바꿈 깨짐
     // → 콘텐츠 측정 후 픽셀 배치, 우측 경계 침범 시 커서 왼쪽으로 자동 플립
     el.liveChartTip.style.display = "block";
