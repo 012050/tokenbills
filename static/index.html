@@ -216,6 +216,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
   var HIST_MAX = 60;   // 롤링 윈도우 (1초 x 60)
   var liveHist = [];   // {tok: 총 t/s, kv: 0..100|null, prefill: t/s|null, ts: 서버 epoch} — 클라이언트 사이드 롤링
   var liveInflight = [];   // /api/live 의 in_flight 최신 스냅샷 (진행 중 밴드용)
+  var lastHoverEvt = null;   // 마지막 마우스 이벤트 — 차트 재렌더 시 호버 툴팁 갱신용
 
   function fmtInt(n) { return Math.round(n).toLocaleString("ko-KR"); }
   function pad2(n) { return String(n).padStart(2, "0"); }
@@ -473,6 +474,8 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     }
     if (n === 0) {
       el.liveChartSvg.innerHTML = "";
+      el.liveChartCross.style.display = "none";
+      el.liveChartTip.style.display = "none";
       return;
     }
     var top = 2, bottom = 126, plotH = 118;
@@ -567,13 +570,18 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       }
     }
     el.liveChartSvg.innerHTML = s;
+    if (lastHoverEvt) chartHover(lastHoverEvt);
   }
 
-  // 호버 크로스헤어 — 마우스 x 위치 샘플의 토큰 속도/KV 표시
+  // 호버 크로스헤어 — 마우스 x 위치 샘플의 토큰 속도/KV/프리필 속도 표시 (차트 재렌더 시에도 갱신)
   // 좌표 역산: 샘플 i → x = ((HIST_MAX - n + i)/span)*1000  ↔  i = fx/span + n - HIST_MAX
   function chartHover(e) {
     var n = liveHist.length;
-    if (n === 0) return;
+    if (n === 0) {
+      el.liveChartCross.style.display = "none";
+      el.liveChartTip.style.display = "none";
+      return;
+    }
     var rect = el.liveChartSvg.getBoundingClientRect();
     if (rect.width < 1) return;
     var fx = (e.clientX - rect.left) / rect.width * 1000;
@@ -583,16 +591,28 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     var xPct = ((HIST_MAX - n + i) / (HIST_MAX - 1)) * 100;
     el.liveChartCross.style.display = "block";
     el.liveChartCross.style.left = xPct.toFixed(2) + "%";
-    el.liveChartTip.textContent =
-      new Date(p.ts * 1000).toLocaleTimeString("ko-KR", { hour12: false }) + "\n" +
-      "토큰 " + (p.tok || 0).toFixed(1) + " t/s\n" +
-      "KV " + (p.kv != null ? p.kv.toFixed(1) + "%" : "-");
+    var lines = [
+      new Date(p.ts * 1000).toLocaleTimeString("ko-KR", { hour12: false }),
+      "토큰 " + (p.tok || 0).toFixed(1) + " t/s",
+      "KV " + (p.kv != null ? p.kv.toFixed(1) + "%" : "-")
+    ];
+    if (p.prefill != null) {
+      lines.push("프리필 " + (p.prefill >= 1000 ? (p.prefill / 1000).toFixed(1) + "k" : String(Math.round(p.prefill))) + " t/s");
+    }
+    el.liveChartTip.textContent = lines.join("\n");
+    // left% 배치 시 shrink-to-fit 제약으로 우측(가용 폭 작음)에서 박스 가늘어지며 줄바꿈 깨짐
+    // → 콘텐츠 측정 후 픽셀 배치, 우측 경계 침범 시 커서 왼쪽으로 자동 플립
     el.liveChartTip.style.display = "block";
-    el.liveChartTip.style.left = xPct + "%";
-    el.liveChartTip.style.transform = xPct > 72 ? "translateX(calc(-100% - 10px))" : "translateX(10px)";
+    var xpx = xPct / 100 * rect.width;
+    var tw = el.liveChartTip.offsetWidth;
+    var leftPx = xpx + 12;
+    if (leftPx + tw > rect.width - 2) leftPx = xpx - tw - 12;
+    if (leftPx < 2) leftPx = 2;
+    el.liveChartTip.style.left = leftPx + "px";
   }
-  el.liveChartSvg.addEventListener("mousemove", chartHover);
+  el.liveChartSvg.addEventListener("mousemove", function (e) { lastHoverEvt = e; chartHover(e); });
   el.liveChartSvg.addEventListener("mouseleave", function () {
+    lastHoverEvt = null;
     el.liveChartCross.style.display = "none";
     el.liveChartTip.style.display = "none";
   });
