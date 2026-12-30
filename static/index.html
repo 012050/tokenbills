@@ -124,7 +124,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       </div>
       <div style="flex:1 1 0;min-width:0">
         <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:11px;color:var(--muted);margin-bottom:2px">
-          <span id="live-chart-now"></span><span>100 t/s · 주황 = 프리필 완료(첫 토큰)</span>
+          <span id="live-chart-now"></span><span>100 t/s · 흰 = 프리필 속도 (100k t/s=100%)</span>
         </div>
         <div style="position:relative">
           <svg id="live-chart-svg" style="display:block;width:100%;height:130px" viewBox="0 0 1000 130" preserveAspectRatio="none"></svg>
@@ -526,13 +526,6 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
         pruns.push({ start: pi, end: pi, peak: pf });
       }
     }
-    for (var pr = 0; pr < pruns.length; pr++) {
-      var run = pruns[pr];
-      var bx0 = ((HIST_MAX - n + run.start) / span) * 1000 - slotW / 2;
-      var bx1 = ((HIST_MAX - n + run.end) / span) * 1000 + slotW / 2;
-      s += '<rect x="' + bx0.toFixed(1) + '" y="' + top + '" width="' + Math.max(bx1 - bx0, 2).toFixed(1) +
-           '" height="' + (bottom - top) + '" fill="rgba(240,136,62,0.16)"/>';
-    }
     // 프리필 속도 레이블 — HTML 오버레이 (SVG preserveAspectRatio="none" 왜곡 방지), 값은 구간 피크
     var labels = el.liveChartLabels;
     labels.innerHTML = "";
@@ -544,7 +537,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       sp.textContent = run2.peak >= 1000 ? (run2.peak / 1000).toFixed(1) + "k" : String(Math.round(run2.peak));
       labels.appendChild(sp);
     }
-    var pts = [], ksegs = [], kcur = [];
+    var pts = [], ksegs = [], kcur = [], psegs = [], pcur = [];
     for (var i = 0; i < n; i++) {
       var p = liveHist[i];
       var x = ((HIST_MAX - n + i) / span) * 1000;
@@ -556,8 +549,16 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
         var kvv = Math.max(0, Math.min(p.kv, 100));
         kcur.push([x.toFixed(1), (bottom - 2 - (kvv / 100) * plotH).toFixed(1)]);
       }
+      // 프리필 속도 — prefill/1000 로 0~100% 스케일 (1k t/s=1%, 100k t/s=100%)
+      if (p.prefill == null) {
+        if (pcur.length) { psegs.push(pcur); pcur = []; }
+      } else {
+        var pvv = Math.max(0, Math.min(p.prefill / 1000, 100));
+        pcur.push([x.toFixed(1), (bottom - 2 - (pvv / 100) * plotH).toFixed(1)]);
+      }
     }
     if (kcur.length) ksegs.push(kcur);
+    if (pcur.length) psegs.push(pcur);
     s += '<polygon points="0,' + (bottom - 1) + " " + pts.join(" ") + " 1000," + (bottom - 1) + '" fill="rgba(88,166,255,0.30)"/>';
     s += '<polyline points="' + pts.join(" ") + '" fill="none" stroke="#58a6ff" stroke-width="2" vector-effect="non-scaling-stroke"/>';
     for (var k = 0; k < ksegs.length; k++) {
@@ -567,6 +568,16 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
              '" fill="none" stroke="#e5c07b" stroke-width="2" vector-effect="non-scaling-stroke"/>';
       } else {
         s += '<circle cx="' + seg[0][0] + '" cy="' + seg[0][1] + '" r="3" fill="#e5c07b"/>';
+      }
+    }
+    // 프리필 속도 스파이크 (흰색) — 높이가 곧 프리필 속도 (TTFT 시점, 100k t/s = 차트 상단)
+    for (var q = 0; q < psegs.length; q++) {
+      var pseg = psegs[q];
+      if (pseg.length > 1) {
+        s += '<polyline points="' + pseg.map(function (c) { return c[0] + "," + c[1]; }).join(" ") +
+             '" fill="none" stroke="#e6edf3" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+      } else {
+        s += '<circle cx="' + pseg[0][0] + '" cy="' + pseg[0][1] + '" r="3" fill="#e6edf3"/>';
       }
     }
     el.liveChartSvg.innerHTML = s;
