@@ -54,11 +54,13 @@ RESPONSE_DROP = HOP_BY_HOP | {"content-length", "content-encoding"}
 # --------------------------------------------------------------- 실시간 모니터링
 LIVE_METRICS_TTL = 1.0    # 초 — /api/live 의 upstream /metrics 스냅샷 캐시 주기
 RATE_WINDOW = 2.0         # 초 — 속도/적중률 슬라이딩 윈도우 (최근 2초 누적 카운터 Δ)
+ROOT_MODEL_TTL = 300.0    # 초 — upstream /v1/models 재조회 주기 (root 모델명)
 
 INFLIGHT: dict[str, dict] = {}           # 처리 중 프록시 요청: rid -> 정보
 _live_metrics: dict = {"text": None, "at": 0.0}
 _live_lock = asyncio.Lock()
 _rate_history: list[tuple[float, dict]] = []    # (ts, 파싱된 메트릭) — 속도 윈도우
+_root_model: dict = {"value": None, "at": 0.0, "tried": 0.0}   # root 모델명 캐시 (vLLM /v1/models)
 
 _METRIC_LINE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+(-?[0-9.eE+]+)$")
 _LIVE_METRICS = {
@@ -479,9 +481,40 @@ def _live_rates() -> dict:
     return rates
 
 
+async def _maybe_refresh_root_model(request: Request) -> None:
+    """upstream /v1/models 에서 root 모델명(베이스 가중치)을 가져온다.
+
+    - 최초 성공 전: 30초 간격 재시도 — vLLM 가동 후 첫 폴링에 즉시 반영(재시동 시 새 모델명 감지).
+    - 성공 후: ROOT_MODEL_TTL(5분)마다 갱신, 실패 시 이전 값 유지.
+    """
+    now = time.time()
+    if _root_model["value"] is not None and now - _root_model["at"] < ROOT_MODEL_TTL:
+        return
+    if now - _root_model["tried"] < 30.0:
+        return
+    _root_model["tried"] = now
+    upstream: httpx.AsyncClient = request.app.state.upstream
+    try:
+        resp = await upstream.get("/v1/models", timeout=5.0)
+        if resp.status_code != 200:
+            log.warning("upstream /v1/models status %s", resp.status_code)
+            return
+        data = resp.json().get("data") or []
+        if data:
+            root = data[0].get("root") or data[0].get("id")
+            if root:
+                _root_model["value"] = root
+                _root_model["at"] = now
+                log.info("root model updated: %s", root)
+    except httpx.HTTPError as exc:
+        log.warning("upstream /v1/models fetch failed: %s", exc)
+    except ValueError as exc:
+        log.warning("upstream /v1/models bad json: %s", exc)
+
+
 @app.get("/api/live")
 async def api_live(request: Request) -> dict:
-    """실시간 뷰: 진행 중 요청(클라이언트 IP 포함) + vLLM 게이지 + MTP/디코드/프리필 속도."""
+    """실시간 뷰: 진행 중 요청(클라이언트 IP 포함) + vLLM 게이지 + MTP/디코드/프리필 속도 + root 모델명."""
     now = time.time()
     text = await _live_metrics_text(request)
     current = _parse_live_metrics(text) if text is not None else None
@@ -515,11 +548,13 @@ async def api_live(request: Request) -> dict:
             }
         )
 
+    await _maybe_refresh_root_model(request)
     return {
         "ts": now,
         "in_flight": in_flight,
         "upstream": upstream_info,
         "rates": _live_rates(),
+        "root_model": _root_model["value"],
     }
 
 

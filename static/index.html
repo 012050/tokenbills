@@ -39,6 +39,7 @@ button {
 }
 button:hover { filter: brightness(1.1); }
 #updated { color: var(--muted); font-size: 12px; margin-left: auto; }
+#root-model { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
 .card .label { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
@@ -81,6 +82,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
 <div class="wrap">
   <header>
     <h1>tokenbills</h1>
+    <span id="root-model" title="vLLM이 서빙하는 root 모델 (베이스 가중치)"></span>
     <select id="unit" title="집계 단위">
       <option value="month">월</option>
       <option value="day">일</option>
@@ -179,6 +181,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     end: document.getElementById("end"),
     refreshBtn: document.getElementById("refresh"),
     updated: document.getElementById("updated"),
+    rootModel: document.getElementById("root-model"),
     chart: document.getElementById("chart"),
     tbody: document.getElementById("tbody"),
     empty: document.getElementById("empty"),
@@ -645,6 +648,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
       el.liveCacheHit.textContent = rt.cache_hit_rate != null ? (rt.cache_hit_rate * 100).toFixed(1) + "%" : "-";
       el.liveDecode.textContent = rt.decode_tokens_per_s != null ? rt.decode_tokens_per_s.toFixed(1) + " tok/s" : "-";
       el.livePrefill.textContent = rt.prefill_tokens_per_s != null ? rt.prefill_tokens_per_s.toFixed(1) + " tok/s" : "-";
+      el.rootModel.textContent = d.root_model || "—";
       el.liveStatus.textContent = up.ok
         ? "vLLM 연결됨" + (rt.window_s != null ? " · 속도 윈도우 " + rt.window_s + "s" : " · 속도 윈도우 축적 중 (약 2초)")
         : "vLLM 미연결";
