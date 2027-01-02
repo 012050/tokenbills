@@ -613,6 +613,9 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
     if (p.prefill != null) {
       lines.push("프리필 " + (p.prefill >= 1000 ? (p.prefill / 1000).toFixed(1) + "k" : String(Math.round(p.prefill))) + " t/s");
     }
+    if (p.cachehit != null) {
+      lines.push("캐시히트 " + p.cachehit.toFixed(1) + "%");
+    }
     el.liveChartTip.innerHTML = lines.join("<br>");
     // left% 배치 시 shrink-to-fit 제약으로 우측(가용 폭 작음)에서 박스 가늘어지며 줄바꿈 깨짐
     // → 콘텐츠 측정 후 픽셀 배치, 우측 경계 침범 시 커서 왼쪽으로 자동 플립
@@ -660,6 +663,7 @@ tbody tr:hover { background: rgba(88, 166, 255, 0.06); }
         tok: up.ok ? tokVal : 0,
         kv: (up.ok && up.kv_cache_usage != null) ? up.kv_cache_usage * 100 : null,
         prefill: (up.ok && rt.prefill_tokens_per_s != null) ? rt.prefill_tokens_per_s : null,
+        cachehit: (up.ok && rt.cache_hit_rate_window != null) ? rt.cache_hit_rate_window * 100 : null,
         ts: d.ts
       });
       if (liveHist.length > HIST_MAX) liveHist.shift();

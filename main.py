@@ -445,6 +445,7 @@ def _live_rates() -> dict:
         "decode_tokens_per_s": None,
         "prefill_tokens_per_s": None,
         "cache_hit_rate": None,
+        "cache_hit_rate_window": None,
     }
     if len(_rate_history) < 2:
         return rates
@@ -478,6 +479,11 @@ def _live_rates() -> dict:
     h = top.get("vllm:prefix_cache_hits_total")
     if q is not None and h is not None and q > 0:
         rates["cache_hit_rate"] = min(h / q, 1.0)
+    # 윈도우 기준 cache hit rate — RATE_WINDOW(약 2초) 내 비율. 실시간 뷰(툴팁/히스토리)용.
+    q_w = _window_delta("vllm:prefix_cache_queries_total", base, top)
+    h_w = _window_delta("vllm:prefix_cache_hits_total", base, top)
+    if q_w is not None and h_w is not None and q_w > 0:
+        rates["cache_hit_rate_window"] = min(h_w / q_w, 1.0)
     return rates
 
 
